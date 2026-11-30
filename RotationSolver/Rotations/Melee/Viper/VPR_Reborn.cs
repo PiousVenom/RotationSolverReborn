@@ -8,7 +8,7 @@ public sealed class VPR_Reborn : ViperRotation
 	#region Config Options
 
 	[RotationConfig(CombatType.PvE, Name = "Hold one charge of Uncoiled Fury after burst for movement")]
-	public bool BurstUncoiledFuryHold { get; set; } = true;
+	public bool BurstUncoiledFuryHold { get; set; } = false;
 
 	[RotationConfig(CombatType.PvE, Name = "Use up all charges of Uncoiled Fury if you have used Tincture/Gemdraught (Overrides next option)")]
 	public bool MedicineUncoiledFury { get; set; } = true;
@@ -21,18 +21,18 @@ public sealed class VPR_Reborn : ViperRotation
 	public int MaxUncoiledStacksUser { get; set; } = 3;
 
 	[Range(1, 30, ConfigUnitType.None, 1)]
-	[RotationConfig(CombatType.PvE, Name = "How long on the status time for Swift needs to be to allow reawaken use (setting this too low can lead to dropping buff)")]
-	public int SwiftTimer { get; set; } = 10;
+	[RotationConfig(CombatType.PvE, Name = "How long on the status time for Swift needs to be to allow reawaken use (one Reawaken chain takes about 11.2s at a 2.12 GCD, so below 12 can drop the buff)")]
+	public int SwiftTimer { get; set; } = 13;
 
 	[Range(1, 30, ConfigUnitType.None, 1)]
-	[RotationConfig(CombatType.PvE, Name = "How long on the status time for Hunt needs to be to allow reawaken use (setting this too low can lead to dropping buff)")]
-	public int HuntersTimer { get; set; } = 10;
+	[RotationConfig(CombatType.PvE, Name = "How long on the status time for Hunt needs to be to allow reawaken use (one Reawaken chain takes about 11.2s at a 2.12 GCD, so below 12 can drop the buff)")]
+	public int HuntersTimer { get; set; } = 13;
 
 	[Range(0, 120, ConfigUnitType.None, 5)]
 	[RotationConfig(CombatType.PvE, Name = "How long has to pass on Serpents Ire's cooldown before the rotation starts pooling gauge for burst. Leave this alone if you dont know what youre doing. (Will still use Reawaken if you reach cap regardless of timer)")]
 	public int ReawakenDelayTimer { get; set; } = 75;
 
-	[RotationConfig(CombatType.PvE, Name = "Experimental Pot Usage(used up to 5 seconds before SerpentsIre comes off cooldown)")]
+	[RotationConfig(CombatType.PvE, Name = "Use Tincture/Gemdraught in burst (opener after Vicewinder, then right before the Serpent's Ire Reawaken)")]
 	public bool BurstMed { get; set; } = false;
 
 	[RotationConfig(CombatType.PvE, Name = "Restrict GCD use if Serpent's Tail, Twinblood, or Twinfang oGCDs can be used")]
@@ -43,6 +43,28 @@ public sealed class VPR_Reborn : ViperRotation
 	// 0 = none, 1 = Hunter's Coil, 2 = Swiftskin's Coil.
 	// Locks in the position-based Coil choice so the predicted positional doesn't flip while the player repositions.
 	private int _coilChoice = 0;
+
+	// The guide uses only dual wield GCDs in the ~10s before Serpent's Ire, and a twinblade combo
+	// started while Reawaken is otherwise ready blocks it (NODREAD) for two Coil GCDs.
+	// Mirrors the Ire conditions in AttackAbility so a disabled Ire never holds Vicewinder forever.
+	private bool HoldTwinbladeForBurst
+	{
+		get
+		{
+			if (!IsBurst || !SerpentsIrePvE.EnoughLevel || !SerpentsIrePvE.IsEnabled
+				|| (SerpentsLineageTrait.EnoughLevel && !ReawakenPvE.IsEnabled))
+			{
+				return false;
+			}
+
+			if (SerpentsIrePvE.Cooldown.WillHaveOneCharge(10))
+			{
+				return true;
+			}
+
+			return HasReadyToReawaken && SwiftTime > SwiftTimer && HuntersTime > HuntersTimer;
+		}
+	}
 
 	public override void DisplayRotationStatus()
 	{
@@ -198,8 +220,10 @@ public sealed class VPR_Reborn : ViperRotation
 			return true;
 		}
 
-		// Use burst medicine if cooldown for Serpents Ire has elapsed sufficiently
-		if (InCombat && NoAbilityReady && BurstMed && SerpentsIrePvE.EnoughLevel && SerpentsIrePvE.Cooldown.ElapsedAfter(115)
+		// Pot so the 30s window covers both Reawakens and the Uncoiled Furies after them:
+		// right after Vicewinder in the opener, otherwise right before the Ready to Reawaken Reawaken.
+		if (InCombat && NoAbilityReady && BurstMed && HasReadyToReawaken
+			&& (DreadActive || nextGCD.IsTheSameTo(false, ActionID.ReawakenPvE))
 			&& UseBurstMedicine(out act))
 		{
 			return true;
@@ -340,8 +364,17 @@ public sealed class VPR_Reborn : ViperRotation
 			return true;
 		}
 
+		// Standard Double Reawaken: one dual wield GCD between Serpent's Ire and the first Reawaken,
+		// so the second Ouroboros lands inside party buffs. A dying target gets the immediate version.
+		// The 0.5s pad covers a long GCD (Uncoiled Fury) before the Ire weave.
+		var targetIsDying = CurrentTarget?.IsDying() ?? false;
+		var delayReawakenAfterIre = HasReadyToReawaken && !targetIsDying
+			&& SerpentsIrePvE.Cooldown.JustUsedAfter(GCDTime(1, 0.5f));
+
 		// Check if player meets Serpents Ire requirements, then check buff timers.
-		if (LiveComboTime > GCDTime(6) && ((SerpentsIrePvE.EnoughLevel && (!SerpentsIrePvE.Cooldown.ElapsedAfter(ReawakenDelayTimer) || SerpentOffering == 100)) || !SerpentsIrePvE.EnoughLevel)
+		// No live combo means there is no dual wield combo for Reawaken to outlast.
+		if ((LiveComboTime <= 0 || LiveComboTime > GCDTime(6)) && !delayReawakenAfterIre
+			&& ((SerpentsIrePvE.EnoughLevel && (!SerpentsIrePvE.Cooldown.ElapsedAfter(ReawakenDelayTimer) || SerpentOffering == 100)) || !SerpentsIrePvE.EnoughLevel)
 			&& SwiftTime > SwiftTimer && HuntersTime > HuntersTimer)
 		{
 			// If all above conditions are met, attempt to use Reawaken.
@@ -471,15 +504,10 @@ public sealed class VPR_Reborn : ViperRotation
 			}
 		}
 
-		if (LiveComboTime > GCDTime(3) && IsSwift && VicepitPvE.Cooldown.CurrentCharges > 0)
+		// Use Vicepit on cooldown, except while holding for burst; a full set of charges is used anyway.
+		if (LiveComboTime > GCDTime(3) && IsSwift && VicepitPvE.Cooldown.CurrentCharges > 0
+			&& (!HoldTwinbladeForBurst || VicepitPvE.Cooldown.CurrentCharges >= VicepitPvE.Cooldown.MaxCharges))
 		{
-			if (VicepitPvE.Cooldown.CurrentCharges == 1 && VicepitPvE.Cooldown.RecastTimeRemainOneCharge < 10)
-			{
-				if (VicepitPvE.CanUse(out act, usedUp: true))
-				{
-					return true;
-				}
-			}
 			if (VicepitPvE.CanUse(out act, usedUp: true))
 			{
 				return true;
@@ -788,15 +816,10 @@ public sealed class VPR_Reborn : ViperRotation
 			}
 		}
 
-		if (LiveComboTime > GCDTime(3) && IsSwift)
+		// Use Vicewinder on cooldown, except while holding for burst; a full set of charges is used anyway.
+		if (LiveComboTime > GCDTime(3) && IsSwift
+			&& (!HoldTwinbladeForBurst || VicewinderPvE.Cooldown.CurrentCharges >= VicewinderPvE.Cooldown.MaxCharges))
 		{
-			if (VicewinderPvE.Cooldown.CurrentCharges == 1 && VicewinderPvE.Cooldown.RecastTimeRemainOneCharge < 10)
-			{
-				if (VicewinderPvE.CanUse(out act, usedUp: true))
-				{
-					return true;
-				}
-			}
 			if (VicewinderPvE.CanUse(out act, usedUp: true))
 			{
 				return true;
