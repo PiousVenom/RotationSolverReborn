@@ -66,69 +66,6 @@ public sealed class VPR_Reborn : ViperRotation
 		}
 	}
 
-	// Stall diagnostics: a GCD left ready for over a second while in melee should never happen.
-	// Logs once per second while it lasts, with the state behind each GCD check.
-	private DateTime? _gcdIdleSince;
-	private DateTime _lastStallLog = DateTime.MinValue;
-	private DateTime _lastGeneralGcdCall = DateTime.MinValue;
-	private string _lastGeneralGcdResult = "never called";
-
-	protected override void OnFrameUpdate()
-	{
-		var gcdIdle = InCombat && HasHostilesInRange && DataCenter.DefaultGCDRemain <= 0f;
-		if (!gcdIdle)
-		{
-			_gcdIdleSince = null;
-			return;
-		}
-
-		var now = DateTime.Now;
-		_gcdIdleSince ??= now;
-		if ((now - _gcdIdleSince.Value).TotalSeconds < 1.0 || (now - _lastStallLog).TotalSeconds < 1.0)
-		{
-			return;
-		}
-
-		_lastStallLog = now;
-		LogGcdStall(now, _gcdIdleSince.Value);
-	}
-
-	private unsafe void LogGcdStall(DateTime now, DateTime idleSince)
-	{
-		var steelCan = SteelFangsPvE.CanUse(out _);
-		var reavingCan = ReavingFangsPvE.CanUse(out _);
-		var vicewinderCan = VicewinderPvE.CanUse(out _, usedUp: true);
-		var nextGcd = RotationSolver.Updaters.ActionUpdater.NextGCDAction?.Name ?? "null";
-		var command = DataCenter.CommandNextAction?.Name ?? "null";
-		var target = CurrentTarget?.Name.TextValue ?? "none";
-
-		ECommons.Logging.PluginLog.Information(
-			$"[VPR stall] idle {(now - idleSince).TotalSeconds:F1}s | GeneralGCD {(now - _lastGeneralGcdCall).TotalSeconds:F1}s ago -> {_lastGeneralGcdResult}"
-			+ $" | NextGCD {nextGcd} | Command {command} | Status {DataCenter.MergedStatus}"
-			+ $" | Combo {DataCenter.LastComboAction} {LiveComboTime:F1}s noCombo={IsNoActionCombo()}"
-			+ $" | SerpentCombo {SerpentComboByte} Dread {(byte)DreadCombo} NODREAD={NODREAD} AbilityPrio2={AbilityPrio2}"
-			+ $" | SteelReady={SteelFangsPvEReady} ReavingReady={ReavingFangsPvEReady} Steel={HasSteel} Reavers={HasReavers} SteelCan={steelCan} ReavingCan={reavingCan}"
-			+ $" | Vicewinder charges {VicewinderPvE.Cooldown.CurrentCharges} can={vicewinderCan} hold={HoldTwinbladeForBurst}"
-			+ $" | SO {SerpentOffering} RC {RattlingCoilStacks} Ready={HasReadyToReawaken} IreElapsed {SerpentsIrePvE.Cooldown.RecastTimeElapsedRaw:F1}"
-			+ $" | Swift {SwiftTime:F1} Hunt {HuntersTime:F1} | Target {target} inRange={HasHostilesInRange}");
-
-		// Executor gates from ActionUpdater.CanDoAction and RSCommands.DoAction, read without side effects.
-		// CanDoAction itself is not called because it advances the click-delay timer.
-		var am = FFXIVClientStructs.FFXIV.Client.Game.ActionManager.Instance();
-		var nextAction = RotationSolver.Updaters.ActionUpdater.NextAction;
-		var queued = am != null && am->ActionQueued;
-		var queuedType = am != null ? am->QueuedActionType.ToString() : "n/a";
-		var queuedId = am != null ? am->QueuedActionId : 0u;
-		var player = Player;
-		var noCasting = NoCastingStatusHelper.PlayerHasNoCastingStatus(out var noCastTime);
-		ECommons.Logging.PluginLog.Information(
-			$"[VPR stall exec] NextAction {nextAction?.Name ?? "null"} ({nextAction?.AdjustedID ?? 0}) | Queued={queued} {queuedType} {queuedId}"
-			+ $" | State={DataCenter.State} TargetOnly={DataCenter.IsTargetOnly} AnimLock {DataCenter.AnimationLock:F2}"
-			+ $" | GCDRemain {DataCenter.DefaultGCDRemain:F2} ActionAhead {DataCenter.CalculatedActionAhead:F2} CanUseGCD={ActionHelper.CanUseGCD}"
-			+ $" | LockActions={RotationSolver.Updaters.ActionUpdater.PlayerHasLockActions()} NoCastingStatus={noCasting} {noCastTime:F1}"
-			+ $" | Casting={player?.IsCasting} Targetable={player?.IsTargetable} BMRSpecial={DataCenter.BMRSpecialModeType}");
-	}
-
 	public override void DisplayRotationStatus()
 	{
 		ImGui.Text($"No Last Combo Action: {IsNoActionCombo()}");
@@ -384,14 +321,6 @@ public sealed class VPR_Reborn : ViperRotation
 
 	#region GCD Logic
 	protected override bool GeneralGCD(out IAction? act)
-	{
-		var result = GeneralGCDCore(out act);
-		_lastGeneralGcdCall = DateTime.Now;
-		_lastGeneralGcdResult = result ? act?.Name ?? "true but null" : "none";
-		return result;
-	}
-
-	private bool GeneralGCDCore(out IAction? act)
 	{
 		if (AbilityPrio2 &&
 			!NoAbilityReady)
