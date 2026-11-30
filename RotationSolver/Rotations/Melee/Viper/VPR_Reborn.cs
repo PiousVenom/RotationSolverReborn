@@ -93,7 +93,7 @@ public sealed class VPR_Reborn : ViperRotation
 		LogGcdStall(now, _gcdIdleSince.Value);
 	}
 
-	private void LogGcdStall(DateTime now, DateTime idleSince)
+	private unsafe void LogGcdStall(DateTime now, DateTime idleSince)
 	{
 		var steelCan = SteelFangsPvE.CanUse(out _);
 		var reavingCan = ReavingFangsPvE.CanUse(out _);
@@ -111,6 +111,22 @@ public sealed class VPR_Reborn : ViperRotation
 			+ $" | Vicewinder charges {VicewinderPvE.Cooldown.CurrentCharges} can={vicewinderCan} hold={HoldTwinbladeForBurst}"
 			+ $" | SO {SerpentOffering} RC {RattlingCoilStacks} Ready={HasReadyToReawaken} IreElapsed {SerpentsIrePvE.Cooldown.RecastTimeElapsedRaw:F1}"
 			+ $" | Swift {SwiftTime:F1} Hunt {HuntersTime:F1} | Target {target} inRange={HasHostilesInRange}");
+
+		// Executor gates from ActionUpdater.CanDoAction and RSCommands.DoAction, read without side effects.
+		// CanDoAction itself is not called because it advances the click-delay timer.
+		var am = FFXIVClientStructs.FFXIV.Client.Game.ActionManager.Instance();
+		var nextAction = RotationSolver.Updaters.ActionUpdater.NextAction;
+		var queued = am != null && am->ActionQueued;
+		var queuedType = am != null ? am->QueuedActionType.ToString() : "n/a";
+		var queuedId = am != null ? am->QueuedActionId : 0u;
+		var player = Player;
+		var noCasting = NoCastingStatusHelper.PlayerHasNoCastingStatus(out var noCastTime);
+		ECommons.Logging.PluginLog.Information(
+			$"[VPR stall exec] NextAction {nextAction?.Name ?? "null"} ({nextAction?.AdjustedID ?? 0}) | Queued={queued} {queuedType} {queuedId}"
+			+ $" | State={DataCenter.State} TargetOnly={DataCenter.IsTargetOnly} AnimLock {DataCenter.AnimationLock:F2}"
+			+ $" | GCDRemain {DataCenter.DefaultGCDRemain:F2} ActionAhead {DataCenter.CalculatedActionAhead:F2} CanUseGCD={ActionHelper.CanUseGCD}"
+			+ $" | LockActions={RotationSolver.Updaters.ActionUpdater.PlayerHasLockActions()} NoCastingStatus={noCasting} {noCastTime:F1}"
+			+ $" | Casting={player?.IsCasting} Targetable={player?.IsTargetable} BMRSpecial={DataCenter.BMRSpecialModeType}");
 	}
 
 	public override void DisplayRotationStatus()
