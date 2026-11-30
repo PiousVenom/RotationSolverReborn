@@ -44,15 +44,18 @@ public sealed class VPR_Reborn : ViperRotation
 	// Locks in the position-based Coil choice so the predicted positional doesn't flip while the player repositions.
 	private int _coilChoice = 0;
 
+	// True when AttackAbility will press Serpent's Ire (mirrors its conditions), so a disabled Ire
+	// never makes the rotation hold Vicewinder or gauge for it.
+	private bool IreWillBeUsed => IsBurst && SerpentsIrePvE.EnoughLevel && SerpentsIrePvE.IsEnabled
+		&& (!SerpentsLineageTrait.EnoughLevel || ReawakenPvE.IsEnabled);
+
 	// The guide uses only dual wield GCDs in the ~10s before Serpent's Ire, and a twinblade combo
 	// started while Reawaken is otherwise ready blocks it (NODREAD) for two Coil GCDs.
-	// Mirrors the Ire conditions in AttackAbility so a disabled Ire never holds Vicewinder forever.
 	private bool HoldTwinbladeForBurst
 	{
 		get
 		{
-			if (!IsBurst || !SerpentsIrePvE.EnoughLevel || !SerpentsIrePvE.IsEnabled
-				|| (SerpentsLineageTrait.EnoughLevel && !ReawakenPvE.IsEnabled))
+			if (!IreWillBeUsed)
 			{
 				return false;
 			}
@@ -371,10 +374,21 @@ public sealed class VPR_Reborn : ViperRotation
 		var delayReawakenAfterIre = HasReadyToReawaken && !targetIsDying
 			&& SerpentsIrePvE.Cooldown.JustUsedAfter(GCDTime(1, 0.5f));
 
+		// Pool gauge for Serpent's Ire from ReawakenDelayTimer seconds into its cooldown until it is pressed.
+		// Pooling also covers the moment Ire is ready but not yet pressed, so a gauge Reawaken cannot jump ahead of it.
+		var ireCooldown = SerpentsIrePvE.Cooldown;
+		var poolingForIre = IreWillBeUsed && !HasReadyToReawaken
+			&& (!ireCooldown.IsCoolingDown || ireCooldown.ElapsedAfter(ReawakenDelayTimer));
+
+		// Overflow spend while pooling, only when the chain plus one GCD ends before Ire comes up:
+		// the Legacy weaves leave no slot for Ire, so a later chain would push Ire late.
+		var overflowReawaken = SerpentOffering >= 90 && ireCooldown.IsCoolingDown
+			&& ireCooldown.RecastTimeRemainOneCharge > GCDTime(7);
+
 		// Check if player meets Serpents Ire requirements, then check buff timers.
 		// No live combo means there is no dual wield combo for Reawaken to outlast.
 		if ((LiveComboTime <= 0 || LiveComboTime > GCDTime(6)) && !delayReawakenAfterIre
-			&& ((SerpentsIrePvE.EnoughLevel && (!SerpentsIrePvE.Cooldown.ElapsedAfter(ReawakenDelayTimer) || SerpentOffering == 100)) || !SerpentsIrePvE.EnoughLevel)
+			&& (!poolingForIre || overflowReawaken)
 			&& SwiftTime > SwiftTimer && HuntersTime > HuntersTimer)
 		{
 			// If all above conditions are met, attempt to use Reawaken.
@@ -382,6 +396,16 @@ public sealed class VPR_Reborn : ViperRotation
 			{
 				return true;
 			}
+		}
+
+		// At the coil cap Vicewinder is blocked, and with Hunter's Instinct missing the buff check below never lets a
+		// coil go (a missing buff counts as ending). Spend one so Vicewinder can follow; its Hunter's Coil reapplies the buff.
+		// GCDTime(5) leaves room for Vicewinder's own combo-time check after this Uncoiled Fury.
+		if (RattlingCoilStacks >= MaxRattling && !IsHunter && IsSwift && VicewinderPvE.Cooldown.CurrentCharges > 0
+			&& LiveComboTime > GCDTime(5) && NoAbilityReady
+			&& UncoiledFuryPvE.CanUse(out act, usedUp: true))
+		{
+			return true;
 		}
 
 		if (LiveComboTime > GCDTime(1) && !WillSwiftEnd && !WillHunterEnd)
