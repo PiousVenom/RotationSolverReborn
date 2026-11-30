@@ -29,7 +29,7 @@ public sealed class VPR_Reborn : ViperRotation
 	public int HuntersTimer { get; set; } = 13;
 
 	[Range(0, 120, ConfigUnitType.None, 5)]
-	[RotationConfig(CombatType.PvE, Name = "How long has to pass on Serpents Ire's cooldown before the rotation starts pooling gauge for burst. Leave this alone if you dont know what youre doing. (Will still use Reawaken if you reach cap regardless of timer)")]
+	[RotationConfig(CombatType.PvE, Name = "How long has to pass on Serpents Ire's cooldown before the rotation starts pooling gauge for burst. Leave this alone if you dont know what youre doing. (While pooling it still spends at 90+ gauge, but only if the Reawaken finishes before Serpent's Ire is ready)")]
 	public int ReawakenDelayTimer { get; set; } = 75;
 
 	[RotationConfig(CombatType.PvE, Name = "Use Tincture/Gemdraught in burst (opener after Vicewinder, then right before the Serpent's Ire Reawaken)")]
@@ -44,10 +44,12 @@ public sealed class VPR_Reborn : ViperRotation
 	// Locks in the position-based Coil choice so the predicted positional doesn't flip while the player repositions.
 	private int _coilChoice = 0;
 
-	// True when AttackAbility will press Serpent's Ire (mirrors its conditions), so a disabled Ire
-	// never makes the rotation hold Vicewinder or gauge for it.
-	private bool IreWillBeUsed => IsBurst && SerpentsIrePvE.EnoughLevel && SerpentsIrePvE.IsEnabled
-		&& (!SerpentsLineageTrait.EnoughLevel || ReawakenPvE.IsEnabled);
+	// True when Serpent's Ire will actually be pressed: mirrors AttackAbility, the global "use abilities" switch
+	// and Ire's own time-to-kill setting, so an Ire that is never pressed never makes the rotation hold Vicewinder or gauge.
+	private bool IreWillBeUsed => IsBurst && Service.Config.UseAbility
+		&& SerpentsIrePvE.EnoughLevel && SerpentsIrePvE.IsEnabled
+		&& (!SerpentsLineageTrait.EnoughLevel || ReawakenPvE.IsEnabled)
+		&& (SerpentsIrePvE.Config.TimeToKill <= 0 || !DataCenter.IsAverageTTKKnown || DataCenter.AverageTTK >= SerpentsIrePvE.Config.TimeToKill);
 
 	// The guide uses only dual wield GCDs in the ~10s before Serpent's Ire, and a twinblade combo
 	// started while Reawaken is otherwise ready blocks it (NODREAD) for two Coil GCDs.
@@ -401,7 +403,10 @@ public sealed class VPR_Reborn : ViperRotation
 		// At the coil cap Vicewinder is blocked, and with Hunter's Instinct missing the buff check below never lets a
 		// coil go (a missing buff counts as ending). Spend one so Vicewinder can follow; its Hunter's Coil reapplies the buff.
 		// GCDTime(5) leaves room for Vicewinder's own combo-time check after this Uncoiled Fury.
+		// NODREAD, Anguine Tribute and the 90 gauge limit mirror Vicewinder's ActionCheck, so this never fires
+		// mid twinblade combo (between Vicewinder and Hunter's Coil) or when Vicewinder is blocked for another reason.
 		if (RattlingCoilStacks >= MaxRattling && !IsHunter && IsSwift && VicewinderPvE.Cooldown.CurrentCharges > 0
+			&& NODREAD && AnguineTributeStacks == 0 && SerpentOffering <= 90
 			&& LiveComboTime > GCDTime(5) && NoAbilityReady
 			&& UncoiledFuryPvE.CanUse(out act, usedUp: true))
 		{
