@@ -223,7 +223,7 @@ public sealed class VPR_Reborn : ViperRotation
 		// Pot so the 30s window covers both Reawakens and the Uncoiled Furies after them:
 		// right after Vicewinder in the opener, otherwise right before the Ready to Reawaken Reawaken.
 		if (InCombat && NoAbilityReady && BurstMed && HasReadyToReawaken
-			&& (DreadActive || nextGCD.IsTheSameTo(false, ActionID.ReawakenPvE))
+			&& (DreadCombo == DreadCombo.Dreadwinder || nextGCD.IsTheSameTo(false, ActionID.ReawakenPvE))
 			&& UseBurstMedicine(out act))
 		{
 			return true;
@@ -366,7 +366,7 @@ public sealed class VPR_Reborn : ViperRotation
 
 		// Standard Double Reawaken: one dual wield GCD between Serpent's Ire and the first Reawaken,
 		// so the second Ouroboros lands inside party buffs. A dying target gets the immediate version.
-		// The 0.5s pad covers a long GCD (Uncoiled Fury) before the Ire weave.
+		// GCDTime(1) is the GCD rolling when Ire is weaved; the 0.5s pad tolerates a late press of the next GCD.
 		var targetIsDying = CurrentTarget?.IsDying() ?? false;
 		var delayReawakenAfterIre = HasReadyToReawaken && !targetIsDying
 			&& SerpentsIrePvE.Cooldown.JustUsedAfter(GCDTime(1, 0.5f));
@@ -388,8 +388,7 @@ public sealed class VPR_Reborn : ViperRotation
 		{
 			// Uncoiled Fury Overcap protection
 			var isTargetBoss = CurrentTarget?.IsBossFromTTK() ?? false;
-			var isTargetDying = CurrentTarget?.IsDying() ?? false;
-			if ((MaxRattling == RattlingCoilStacks || RattlingCoilStacks >= MaxUncoiledStacksUser || (isTargetBoss && isTargetDying && RattlingCoilStacks > 0)) && !HasReadyToReawaken && NoAbilityReady)
+			if ((MaxRattling == RattlingCoilStacks || RattlingCoilStacks >= MaxUncoiledStacksUser || (isTargetBoss && targetIsDying && RattlingCoilStacks > 0)) && !HasReadyToReawaken && NoAbilityReady)
 			{
 				if (UncoiledFuryPvE.CanUse(out act, usedUp: true))
 				{
